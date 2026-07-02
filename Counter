@@ -1,0 +1,229 @@
+#NoEnv
+#SingleInstance Force
+SendMode Input
+
+counter := 0
+incKey := ""
+decKey := ""
+resetKey := ""
+
+alwaysOnTop := false
+darkMode := false
+
+counterH := 100
+margin := 10
+
+Gui, +Resize +MinSize320x280
+
+; =========================
+; TOP OPTIONS
+; =========================
+Gui, Add, Checkbox, x10 y10 vTopToggle gToggleTop, Always On Top
+Gui, Add, Checkbox, x150 y10 vDarkToggle gToggleDark, Dark Mode
+
+
+; =========================
+; COUNTER DISPLAY
+; =========================
+Gui, Font, s10
+Gui, Add, Text, x10 y35 w300 h20 Center vCounterLabel, Counter
+
+Gui, Font, s48 Bold
+Gui, Add, Text, x10 y60 w300 h120 Center Border +0x200 vCounterText, 0
+Gui, Font
+
+
+; =========================
+; BUTTONS (DEFAULT VISIBLE TEXT)
+; =========================
+Gui, Add, Button, x10 y190 w300 h40 gSetIncreaseKey vBtnInc, Set Increase Key (not set)
+Gui, Add, Button, x10 y235 w300 h40 gSetDecreaseKey vBtnDec, Set Decrease Key (not set)
+Gui, Add, Button, x10 y280 w300 h40 gSetResetKey vBtnReset, Set Reset Key (not set)
+
+
+Gui, Show, w450 h340, Counter
+
+Gosub, ApplyTheme
+Gosub, GuiSize
+return
+
+
+; =========================
+; ALWAYS ON TOP
+; =========================
+ToggleTop:
+Gui, Submit, NoHide
+alwaysOnTop := TopToggle
+
+if (alwaysOnTop)
+    Gui, +AlwaysOnTop
+else
+    Gui, -AlwaysOnTop
+return
+
+
+; =========================
+; DARK MODE (FIXED + BUTTON COLORS)
+; =========================
+ToggleDark:
+Gui, Submit, NoHide
+darkMode := DarkToggle
+Gosub, ApplyTheme
+return
+
+
+ApplyTheme:
+if (darkMode)
+{
+    bg := "1E1E1E"
+    fg := "FFFFFF"
+    btnBg := "D0D0D0"   ; light grey buttons for visibility
+}
+else
+{
+    bg := "FFFFFF"
+    fg := "000000"
+    btnBg := "F0F0F0"
+}
+
+Gui, Color, %bg%
+
+; text color only
+Gui, Font, c%fg%
+GuiControl, Font, CounterText
+GuiControl, Font, CounterLabel
+
+; button backgrounds (important for readability)
+GuiControl, +Background%btnBg%, BtnInc
+GuiControl, +Background%btnBg%, BtnDec
+GuiControl, +Background%btnBg%, BtnReset
+
+; restore correct counter font (prevents shrink bug)
+fontSize := Floor(counterH * 0.80)
+if (fontSize < 24)
+    fontSize := 24
+
+Gui, Font, s%fontSize% Bold
+GuiControl, Font, CounterText
+Gui, Font
+
+return
+
+
+; =========================
+; HOTKEY SETTERS
+; =========================
+SetIncreaseKey:
+Input, key, L1 V
+if (incKey != "")
+    Hotkey, % "*" incKey, Off
+
+incKey := key
+Hotkey, % "*" incKey, IncreaseCounter, On
+GuiControl,, BtnInc, Increase Key: %incKey%
+return
+
+
+SetDecreaseKey:
+Input, key, L1 V
+if (decKey != "")
+    Hotkey, % "*" decKey, Off
+
+decKey := key
+Hotkey, % "*" decKey, DecreaseCounter, On
+GuiControl,, BtnDec, Decrease Key: %decKey%
+return
+
+
+SetResetKey:
+Input, key, L1 V
+if (resetKey != "")
+    Hotkey, % "*" resetKey, Off
+
+resetKey := key
+Hotkey, % "*" resetKey, ResetCounter, On
+GuiControl,, BtnReset, Reset Key: %resetKey%
+return
+
+
+; =========================
+; COUNTER LOGIC
+; =========================
+IncreaseCounter:
+counter++
+GuiControl,, CounterText, %counter%
+return
+
+DecreaseCounter:
+counter--
+GuiControl,, CounterText, %counter%
+return
+
+ResetCounter:
+counter := 0
+GuiControl,, CounterText, %counter%
+return
+
+
+; =========================
+; RESIZE (55 / 15 / 15 / 15)
+; =========================
+GuiSize:
+if (A_EventInfo = 1)
+    return
+
+w := A_GuiWidth
+h := A_GuiHeight
+
+margin := 10
+usableW := w - (margin * 2)
+usableH := h - (margin * 6)
+
+counterArea := Floor(usableH * 0.55)
+btnH := Floor(usableH * 0.15)
+
+incH := btnH
+decH := btnH
+resetH := usableH - counterArea - incH - decH
+
+labelH := 20
+counterH := counterArea - labelH - 5
+
+
+; =========================
+; COUNTER POSITION
+; =========================
+GuiControl, Move, CounterLabel, % "x" margin " y" 35 " w" usableW " h" labelH
+
+GuiControl, Move, CounterText, % "x" margin
+    . " y" (35 + labelH + 5)
+    . " w" usableW
+    . " h" counterH
+
+
+; =========================
+; BUTTON POSITION
+; =========================
+yStart := 35 + counterArea + 10
+
+GuiControl, Move, BtnInc, % "x" margin " y" yStart " w" usableW " h" incH
+GuiControl, Move, BtnDec, % "x" margin " y" (yStart + incH + 5) " w" usableW " h" decH
+GuiControl, Move, BtnReset, % "x" margin " y" (yStart + incH + decH + 10) " w" usableW " h" resetH
+
+
+; =========================
+; FONT SCALING (ONLY HERE)
+; =========================
+fontSize := Floor(counterH * 0.80)
+if (fontSize < 24)
+    fontSize := 24
+
+Gui, Font, s%fontSize% Bold
+GuiControl, Font, CounterText
+Gui, Font
+
+return
+
+
+GuiClose:
+ExitApp
