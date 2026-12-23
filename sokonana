@@ -9,11 +9,14 @@ global darkMode := false    ; Default: light mode
 global targetHwnd := 0      ; Locked game window (0 = none)
 global delayStep := 50      ; +/- adjustment per press (ms)
 global MainHwnd
+global customKeys := ""    ; Extra keys for this session (_ = space)
+global DisableQBox := 0    ; 1 = Q no longer stops the sequence
+global DisablePBox := 0    ; 1 = P no longer pauses the sequence
 
 ; Main GUI
 Gui, +HwndMainHwnd
 Gui, Margin, 10, 10
-Gui, Add, Text, vLblSeq, Enter sequence (U/D/L/R):
+Gui, Add, Text, vLblSeq, Enter sequence (U/D/L/R + custom keys):
 Gui, Add, Edit, vKeyInput w200
 Gui, Add, Button, w100 gStartSequence, Start
 Gui, Add, Text, x150 yp+5 w180 Right vProgressText, Ready
@@ -24,20 +27,26 @@ Gui, Add, Text, x+10 yp+5 w200 vInputDelayText, % "Current: " delay " ms"
 Gui, Add, Button, xm w100 vLockBtn gLockWindow, Lock Window
 Gui, Add, Text, x+10 yp+5 w200 vLockStatus, No window locked
 Gui, Add, DropDownList, xm vKeyModeChoice w100 Choose1, WASD|Arrow Keys
-Gui, Add, Checkbox, -Theme vKeyDelayOption, Activate key hold (necessary for certain games)
-Gui, Add, Button, gShowHelp, Help
+Gui, Add, Button, xm w100 gSetCustomKeys, Custom Keys
+Gui, Add, Text, x+10 yp+5 w200 vCustomKeysText, None added
+Gui, Add, Checkbox, xm -Theme vKeyDelayOption, Activate key hold (necessary for certain games)
+Gui, Add, Checkbox, xm w165 -Theme vDisableQBox gToggleHotkeys, Disable Q (emergency stop)
+Gui, Add, Checkbox, x+10 yp w140 -Theme vDisablePBox gToggleHotkeys, Disable P (pause)
+Gui, Add, Button, xm gShowHelp, Help
 Gui, Add, Checkbox, x255 yp+5 w75 -Theme vDarkModeBox gToggleDarkMode, Dark mode
-Gui, Show, w340, Sokonana 2.0
+Gui, Show, w340, Sokonana 2.1
 Return
 
-; Emergency quit with Q
-~q::
+; Emergency quit with Q (only while a sequence is running, unless disabled)
+; The $ stops the script from reacting to a Q or P that it sends itself
+#If (running && !DisableQBox)
+$q::
 stop := true
 Return
 
-; Pause / resume with P (only while a sequence is running)
-#If (running)
-p::
+; Pause / resume with P (only while a sequence is running, unless disabled)
+#If (running && !DisablePBox)
+$p::
 paused := !paused
 Return
 #If
@@ -49,8 +58,17 @@ NumpadAdd::
 ChangeDelay(delayStep)
 Return
 
-*vkBD::      ; - key
 NumpadSub::
+ChangeDelay(-delayStep)
+Return
+
+; - key. In this window it only counts without Shift, so _ can be typed into the sequence
+#If (running)
+*vkBD::
+ChangeDelay(-delayStep)
+Return
+#If (!running && WinActive("ahk_id " MainHwnd))
+vkBD::
 ChangeDelay(-delayStep)
 Return
 #If
@@ -64,7 +82,13 @@ keyMode := KeyModeChoice
 useKeyDelay := KeyDelayOption
 
 ; Keep only the moves, so the counter matches what actually gets pressed
-moves := RegExReplace(KeyInput, "i)[^UDLR]")
+allowed := "UDLR" . customKeys
+moves := ""
+Loop, Parse, KeyInput
+{
+    if InStr(allowed, A_LoopField)
+        moves .= A_LoopField
+}
 total := StrLen(moves)
 if (total = 0) {
     SetProgress("No moves found")
@@ -75,6 +99,7 @@ if (total = 0) {
 if (targetHwnd) {
     if !WinExist("ahk_id " targetHwnd) {
         UnlockWindow()
+        Gui, +OwnDialogs
         MsgBox, The locked window was closed. Lock it again, or start without a lock.
         Return
     }
@@ -131,7 +156,16 @@ Loop, Parse, moves
 
     char := A_LoopField
 
-    if (keyMode = "Arrow Keys") {
+    if !InStr("UDLR", char) {
+        ; Custom key (_ = space)
+        if (char = "_")
+            Send, {Space}
+        else {
+            StringLower, char, char
+            Send, % "{" . char . "}"
+        }
+    }
+    else if (keyMode = "Arrow Keys") {
         if (char = "U")
             Send, {Up}
         else if (char = "D")
@@ -238,9 +272,78 @@ HideDelayTip:
 ToolTip
 Return
 
+; Work out where to open a pop-up so it sits over this window, on whichever monitor that is
+DialogPos(width, ByRef x, ByRef y) {
+    WinGetPos, winX, winY, winW,, ahk_id %MainHwnd%
+    x := winX + (winW - width) // 2
+    y := winY + 60
+}
+
+; Centre a window over this one, without letting it hang off the edge of the monitor
+MoveOverMain(hwnd) {
+    DetectHiddenWindows, On
+    WinGetPos, winX, winY, winW, winH, ahk_id %MainHwnd%
+    WinGetPos,,, w, h, ahk_id %hwnd%
+    midX := winX + winW // 2
+    midY := winY + winH // 2
+    x := midX - w // 2
+    y := midY - h // 2
+    SysGet, monCount, MonitorCount
+    Loop, %monCount%
+    {
+        SysGet, mon, MonitorWorkArea, %A_Index%
+        if (midX >= monLeft && midX < monRight && midY >= monTop && midY < monBottom) {
+            x := Max(monLeft, Min(x, monRight - w))
+            y := Max(monTop, Min(y, monBottom - h))
+            break
+        }
+    }
+    WinMove, ahk_id %hwnd%,, x, y
+}
+
+; Turn the Q / P hotkeys on or off (works during playback too)
+ToggleHotkeys:
+GuiControlGet, DisableQBox
+GuiControlGet, DisablePBox
+if (DisablePBox)
+    paused := false   ; otherwise a paused sequence could never resume
+Return
+
+; Extra keys for this session
+SetCustomKeys:
+if (running)
+    Return
+customPrompt := "Type any extra keys you want to automate this session, for example QEZX.`n`n"
+    . "_ means space. WASD and the arrow keys are already locked in, so they can't be added."
+Gui, +OwnDialogs
+DialogPos(340, dlgX, dlgY)
+InputBox, newKeys, Custom Keys, %customPrompt%, , 340, 220, %dlgX%, %dlgY%, , , %customKeys%
+if ErrorLevel
+    Return
+customKeys := ""
+rejected := ""
+Loop, Parse, newKeys, , %A_Space%%A_Tab%
+{
+    if (A_LoopField = "")
+        continue
+    StringUpper, newKey, A_LoopField
+    if InStr("WASDULR", newKey) {
+        if !InStr(rejected, newKey)
+            rejected .= newKey
+    }
+    else if !InStr(customKeys, newKey)
+        customKeys .= newKey
+}
+GuiControl,, CustomKeysText, % (customKeys = "") ? "None added" : "Added: " . StrReplace(customKeys, "&", "&&")
+if (rejected != "")
+    MsgBox, % "Not added: " . rejected . "`n`nWASD and the arrow keys are already locked in, and U, D, L and R mean up, down, left and right in a sequence."
+Return
+
 ; Set start delay
 SetStartDelay:
-InputBox, newStartDelay, Set Start Delay, Enter delay before starting in ms (e.g. 2000), , 200, 120
+Gui, +OwnDialogs
+DialogPos(260, dlgX, dlgY)
+InputBox, newStartDelay, Set Start Delay, Enter delay before starting in ms (e.g. 2000), , 260, 150, %dlgX%, %dlgY%
 if ErrorLevel
     Return
 if (newStartDelay ~= "^\d+$" && newStartDelay > 0) {
@@ -253,7 +356,9 @@ Return
 
 ; Set input delay
 SetDelay:
-InputBox, newDelay, Set Input Delay, Enter delay between keys in ms (e.g. 200), , 200, 120
+Gui, +OwnDialogs
+DialogPos(260, dlgX, dlgY)
+InputBox, newDelay, Set Input Delay, Enter delay between keys in ms (e.g. 200), , 260, 150, %dlgX%, %dlgY%
 if ErrorLevel
     Return
 if (newDelay ~= "^\d+$" && newDelay > 0) {
@@ -280,7 +385,7 @@ ApplyTheme() {
         Gui, Color, Default, Default
         fg := "cDefault"
     }
-    for _, ctrl in ["LblSeq", "KeyInput", "ProgressText", "StartDelayText", "InputDelayText", "LockStatus", "KeyModeChoice", "KeyDelayOption", "DarkModeBox"] {
+    for _, ctrl in ["LblSeq", "KeyInput", "ProgressText", "StartDelayText", "InputDelayText", "LockStatus", "KeyModeChoice", "KeyDelayOption", "CustomKeysText", "DisableQBox", "DisablePBox", "DarkModeBox"] {
         GuiControl, +%fg%, %ctrl%
         GuiControl, MoveDraw, %ctrl%
     }
@@ -309,14 +414,18 @@ Gui, 2:Add, Text,, 2. Copy the steps from the guide.
 Gui, 2:Add, Text,, 3. Paste the steps into the script.
 Gui, 2:Add, Text,, 4. Adjust the start delay and input delay (2000 ms and 200 ms by default).
 Gui, 2:Add, Text,, 5. Select WASD or Arrow Keys.
-Gui, 2:Add, Text,, 6. Optional: click Lock Window, then click your game window to lock it.
-Gui, 2:Add, Text,, 7. Click Start, then focus the game window (done for you if a window is locked).
-Gui, 2:Add, Text,, 8. Press P to pause or resume.
-Gui, 2:Add, Text,, 9. Press + or - to change the input delay by 50 ms, even during playback.
-Gui, 2:Add, Text,, 10. For an emergency stop, press Q.
-Gui, 2:Add, Text,, 11. Turn on key hold if needed. Some games don't register keys that are sent too quickly, so key hold keeps each key pressed a little longer.
+Gui, 2:Add, Text,, 6. Optional: click Custom Keys to add other keys the game uses. Put the same letters in your sequence (_ means space).
+Gui, 2:Add, Text,, 7. Optional: click Lock Window, then click your game window to lock it.
+Gui, 2:Add, Text,, 8. Click Start, then focus the game window (done for you if a window is locked).
+Gui, 2:Add, Text,, 9. Press P to pause or resume.
+Gui, 2:Add, Text,, 10. Press + or - to change the input delay by 50 ms, even during playback.
+Gui, 2:Add, Text,, 11. For an emergency stop, press Q.
+Gui, 2:Add, Text,, 12. Tick Disable Q or Disable P if you need those keys for the game. With both off, close this script to stop a sequence.
+Gui, 2:Add, Text,, 13. Turn on key hold if needed. Some games don't register keys that are sent too quickly, so key hold keeps each key pressed a little longer.
 Gui, 2:Add, Text,, While a window is locked, the script waits whenever you click away and carries on when you click back into the game.
-Gui, 2:Show,, Help
+Gui, 2:Show, Hide, Help
+MoveOverMain(HelpHwnd)
+Gui, 2:Show
 if (darkMode)
     SetDarkTitleBar(HelpHwnd, true)
 Return
