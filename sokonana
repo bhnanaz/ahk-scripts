@@ -12,41 +12,48 @@ global MainHwnd
 global customKeys := ""    ; Extra keys for this session (_ = space)
 global DisableQBox := 0    ; 1 = Q no longer stops the sequence
 global DisablePBox := 0    ; 1 = P no longer pauses the sequence
+global shiftGroup := 0     ; Bracket group Shift is being held for (0 = not held)
+
+OnExit("ReleaseShift")     ; Never leave Shift stuck down if the script closes mid-sequence
 
 ; Main GUI
 Gui, +HwndMainHwnd
 Gui, Margin, 10, 10
 Gui, Add, Text, vLblSeq, Enter sequence (U/D/L/R + custom keys):
 Gui, Add, Edit, vKeyInput w200
-Gui, Add, Button, w100 gStartSequence, Start
-Gui, Add, Text, x150 yp+5 w180 Right vProgressText, Ready
-Gui, Add, Button, xm w100 gSetStartDelay, Set Start Delay
-Gui, Add, Text, x+10 yp+5 w200 vStartDelayText, % "Current: " startDelay " ms"
-Gui, Add, Button, xm w100 gSetDelay, Set Input Delay
-Gui, Add, Text, x+10 yp+5 w200 vInputDelayText, % "Current: " delay " ms"
-Gui, Add, Button, xm w100 vLockBtn gLockWindow, Lock Window
-Gui, Add, Text, x+10 yp+5 w200 vLockStatus, No window locked
-Gui, Add, DropDownList, xm vKeyModeChoice w100 Choose1, WASD|Arrow Keys
-Gui, Add, Button, xm w100 gSetCustomKeys, Custom Keys
+; y+9 puts each box 1 px closer than the default 10. The hp-5 on each status text
+; makes it end level with its button, so y+9 measures from the button's bottom edge
+Gui, Add, Button, y+9 w100 gStartSequence, Start
+Gui, Add, Text, x150 yp+5 w180 hp-5 Right vProgressText, Ready
+Gui, Add, Button, xm y+9 w100 gSetStartDelay, Set Start Delay
+Gui, Add, Text, x+10 yp+5 w200 hp-5 vStartDelayText, % "Current: " startDelay " ms"
+Gui, Add, Button, xm y+9 w100 gSetDelay, Set Input Delay
+Gui, Add, Text, x+10 yp+5 w200 hp-5 vInputDelayText, % "Current: " delay " ms"
+Gui, Add, Button, xm y+9 w100 vLockBtn gLockWindow, Lock Window
+Gui, Add, Text, x+10 yp+5 w200 hp-5 vLockStatus, No window locked
+Gui, Add, DropDownList, xm y+9 vKeyModeChoice w100 Choose1, WASD|Arrow Keys
+Gui, Add, Button, xm y+9 w100 gSetCustomKeys, Custom Keys
 Gui, Add, Text, x+10 yp+5 w200 vCustomKeysText, None added
-Gui, Add, Checkbox, xm -Theme vKeyDelayOption, Activate key hold (necessary for certain games)
+Gui, Add, Checkbox, xm w165 -Theme vKeyDelayOption, Activate key hold
+Gui, Add, Checkbox, x+10 yp w140 -Theme vAlwaysOnTopBox gToggleOnTop, Always on top
 Gui, Add, Checkbox, xm w165 -Theme vDisableQBox gToggleHotkeys, Disable Q (emergency stop)
 Gui, Add, Checkbox, x+10 yp w140 -Theme vDisablePBox gToggleHotkeys, Disable P (pause)
 Gui, Add, Button, xm gShowHelp, Help
 Gui, Add, Checkbox, x255 yp+5 w75 -Theme vDarkModeBox gToggleDarkMode, Dark mode
-Gui, Show, w340, Sokonana 2.1
+Gui, Show, w340, Sokonana 2.2
 Return
 
 ; Emergency quit with Q (only while a sequence is running, unless disabled)
 ; The $ stops the script from reacting to a Q or P that it sends itself
+; The * lets them work while Shift is held down
 #If (running && !DisableQBox)
-$q::
+$*q::
 stop := true
 Return
 
 ; Pause / resume with P (only while a sequence is running, unless disabled)
 #If (running && !DisablePBox)
-$p::
+$*p::
 paused := !paused
 Return
 #If
@@ -54,11 +61,11 @@ Return
 ; Adjust input delay on the fly with + / - (while running, or while this window is focused)
 #If (running || WinActive("ahk_id " MainHwnd))
 *vkBB::      ; + / = key
-NumpadAdd::
+*NumpadAdd::
 ChangeDelay(delayStep)
 Return
 
-NumpadSub::
+*NumpadSub::
 ChangeDelay(-delayStep)
 Return
 
@@ -82,14 +89,23 @@ keyMode := KeyModeChoice
 useKeyDelay := KeyDelayOption
 
 ; Keep only the moves, so the counter matches what actually gets pressed
+; ( holds Shift down and ) releases it. Brackets don't count as steps
 allowed := "UDLR" . customKeys
-moves := ""
+steps := []
+group := 0
+groupCount := 0
 Loop, Parse, KeyInput
 {
-    if InStr(allowed, A_LoopField)
-        moves .= A_LoopField
+    if (A_LoopField = "(") {
+        if (!group)
+            group := ++groupCount
+    }
+    else if (A_LoopField = ")")
+        group := 0
+    else if InStr(allowed, A_LoopField)
+        steps.Push({key: A_LoopField, shift: group})
 }
-total := StrLen(moves)
+total := steps.Length()
 if (total = 0) {
     SetProgress("No moves found")
     Return
@@ -121,7 +137,7 @@ SetProgress("Step 0 / " total)
 
 Sleep, startDelay
 
-Loop, Parse, moves
+for index, item in steps
 {
     ; Hold here while paused, or while the locked window isn't focused
     waited := false
@@ -129,6 +145,7 @@ Loop, Parse, moves
         if (stop)
             break
         if (paused) {
+            ReleaseShift()   ; pressed again when the sequence carries on
             SetProgress("Paused " step " / " total)
             waited := true
             Sleep, 50
@@ -140,6 +157,7 @@ Loop, Parse, moves
                 stop := true
                 break
             }
+            ReleaseShift()
             SetProgress("Waiting for window " step " / " total)
             waited := true
             Sleep, 50
@@ -154,36 +172,47 @@ Loop, Parse, moves
         Sleep, 300   ; small breather after resuming / refocusing
     }
 
-    char := A_LoopField
+    ; Press or release Shift when entering or leaving brackets
+    if (item.shift != shiftGroup) {
+        ReleaseShift()
+        if (item.shift) {
+            shiftGroup := item.shift
+            Send, {Shift down}
+            Sleep, 50   ; give the game time to notice Shift
+        }
+    }
+    blind := shiftGroup ? "{Blind}" : ""   ; {Blind} keeps Shift down while other keys are sent
+
+    char := item.key
 
     if !InStr("UDLR", char) {
         ; Custom key (_ = space)
         if (char = "_")
-            Send, {Space}
+            Send, %blind%{Space}
         else {
             StringLower, char, char
-            Send, % "{" . char . "}"
+            Send, % blind . "{" . char . "}"
         }
     }
     else if (keyMode = "Arrow Keys") {
         if (char = "U")
-            Send, {Up}
+            Send, %blind%{Up}
         else if (char = "D")
-            Send, {Down}
+            Send, %blind%{Down}
         else if (char = "L")
-            Send, {Left}
+            Send, %blind%{Left}
         else if (char = "R")
-            Send, {Right}
+            Send, %blind%{Right}
     }
     else if (keyMode = "WASD") {
         if (char = "U")
-            Send, w
+            Send, %blind%w
         else if (char = "D")
-            Send, s
+            Send, %blind%s
         else if (char = "L")
-            Send, a
+            Send, %blind%a
         else if (char = "R")
-            Send, d
+            Send, %blind%d
     }
 
     step++
@@ -191,6 +220,7 @@ Loop, Parse, moves
     Sleep, delay
 }
 
+ReleaseShift()
 running := false
 paused := false
 
@@ -205,6 +235,15 @@ else {
     GuiControl,, KeyInput,
 }
 Return
+
+; Let go of Shift, if the script is holding it (also runs when the script closes)
+ReleaseShift(args*) {
+    if (shiftGroup) {
+        shiftGroup := 0
+        Send, {Shift up}
+        Sleep, 50   ; give the game time to notice
+    }
+}
 
 SetProgress(text) {
     static last := ""
@@ -314,7 +353,7 @@ SetCustomKeys:
 if (running)
     Return
 customPrompt := "Type any extra keys you want to automate this session, for example QEZX.`n`n"
-    . "_ means space. WASD and the arrow keys are already locked in, so they can't be added."
+    . "_ means space. WASD and the arrow keys are already locked in, so they can't be added. Brackets hold Shift, for example (QE)."
 Gui, +OwnDialogs
 DialogPos(340, dlgX, dlgY)
 InputBox, newKeys, Custom Keys, %customPrompt%, , 340, 220, %dlgX%, %dlgY%, , , %customKeys%
@@ -327,7 +366,7 @@ Loop, Parse, newKeys, , %A_Space%%A_Tab%
     if (A_LoopField = "")
         continue
     StringUpper, newKey, A_LoopField
-    if InStr("WASDULR", newKey) {
+    if InStr("WASDULR()", newKey) {
         if !InStr(rejected, newKey)
             rejected .= newKey
     }
@@ -336,7 +375,7 @@ Loop, Parse, newKeys, , %A_Space%%A_Tab%
 }
 GuiControl,, CustomKeysText, % (customKeys = "") ? "None added" : "Added: " . StrReplace(customKeys, "&", "&&")
 if (rejected != "")
-    MsgBox, % "Not added: " . rejected . "`n`nWASD and the arrow keys are already locked in, and U, D, L and R mean up, down, left and right in a sequence."
+    MsgBox, % "Not added: " . rejected . "`n`nWASD and the arrow keys are already locked in, and U, D, L and R mean up, down, left and right in a sequence. Brackets always hold Shift."
 Return
 
 ; Set start delay
@@ -369,6 +408,17 @@ else
     MsgBox, Invalid delay. Must be a positive number.
 Return
 
+; Keep this window (and Help, if it's open) above other windows
+ToggleOnTop:
+GuiControlGet, AlwaysOnTopBox
+if (AlwaysOnTopBox)
+    Gui, +AlwaysOnTop
+else
+    Gui, -AlwaysOnTop
+if (HelpHwnd && WinExist("ahk_id " HelpHwnd))
+    WinSet, AlwaysOnTop, % AlwaysOnTopBox ? "On" : "Off", ahk_id %HelpHwnd%
+Return
+
 ; Dark mode toggle
 ToggleDarkMode:
 GuiControlGet, DarkModeBox
@@ -385,7 +435,7 @@ ApplyTheme() {
         Gui, Color, Default, Default
         fg := "cDefault"
     }
-    for _, ctrl in ["LblSeq", "KeyInput", "ProgressText", "StartDelayText", "InputDelayText", "LockStatus", "KeyModeChoice", "KeyDelayOption", "CustomKeysText", "DisableQBox", "DisablePBox", "DarkModeBox"] {
+    for _, ctrl in ["LblSeq", "KeyInput", "ProgressText", "StartDelayText", "InputDelayText", "LockStatus", "KeyModeChoice", "KeyDelayOption", "CustomKeysText", "DisableQBox", "DisablePBox", "AlwaysOnTopBox", "DarkModeBox"] {
         GuiControl, +%fg%, %ctrl%
         GuiControl, MoveDraw, %ctrl%
     }
@@ -404,6 +454,9 @@ SetDarkTitleBar(hwnd, dark) {
 ShowHelp:
 Gui, 2:Destroy
 Gui, 2:+HwndHelpHwnd
+GuiControlGet, AlwaysOnTopBox, 1:
+if (AlwaysOnTopBox)
+    Gui, 2:+AlwaysOnTop   ; otherwise Help would open behind this window
 if (darkMode) {
     Gui, 2:Color, 1E1E1E
     Gui, 2:Font, cE0E0E0
@@ -415,13 +468,15 @@ Gui, 2:Add, Text,, 3. Paste the steps into the script.
 Gui, 2:Add, Text,, 4. Adjust the start delay and input delay (2000 ms and 200 ms by default).
 Gui, 2:Add, Text,, 5. Select WASD or Arrow Keys.
 Gui, 2:Add, Text,, 6. Optional: click Custom Keys to add other keys the game uses. Put the same letters in your sequence (_ means space).
-Gui, 2:Add, Text,, 7. Optional: click Lock Window, then click your game window to lock it.
-Gui, 2:Add, Text,, 8. Click Start, then focus the game window (done for you if a window is locked).
-Gui, 2:Add, Text,, 9. Press P to pause or resume.
-Gui, 2:Add, Text,, 10. Press + or - to change the input delay by 50 ms, even during playback.
-Gui, 2:Add, Text,, 11. For an emergency stop, press Q.
-Gui, 2:Add, Text,, 12. Tick Disable Q or Disable P if you need those keys for the game. With both off, close this script to stop a sequence.
-Gui, 2:Add, Text,, 13. Turn on key hold if needed. Some games don't register keys that are sent too quickly, so key hold keeps each key pressed a little longer.
+Gui, 2:Add, Text,, 7. Optional: put inputs in brackets to hold Shift. ( holds it down and ) lets go, for example RRD(LL)U.
+Gui, 2:Add, Text,, 8. Optional: click Lock Window, then click your game window to lock it.
+Gui, 2:Add, Text,, 9. Click Start, then focus the game window (done for you if a window is locked).
+Gui, 2:Add, Text,, 10. Press P to pause or resume.
+Gui, 2:Add, Text,, 11. Press + or - to change the input delay by 50 ms, even during playback.
+Gui, 2:Add, Text,, 12. For an emergency stop, press Q.
+Gui, 2:Add, Text,, 13. Tick Disable Q or Disable P if you need those keys for the game. With both off, close this script to stop a sequence.
+Gui, 2:Add, Text,, 14. Turn on key hold if needed. Some games don't register keys that are sent too quickly, so key hold keeps each key pressed a little longer.
+Gui, 2:Add, Text,, 15. Tick Always on top to keep this window above your game and other windows.
 Gui, 2:Add, Text,, While a window is locked, the script waits whenever you click away and carries on when you click back into the game.
 Gui, 2:Show, Hide, Help
 MoveOverMain(HelpHwnd)
