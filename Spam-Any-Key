@@ -1,22 +1,41 @@
+#Requires AutoHotkey v1.1.33+
+#SingleInstance Force
+
+global spamKey := ""     ; the key to repeat
+global active := false
+
 Gui, +AlwaysOnTop +Disabled -SysMenu +Owner
-Gui, Add, Text,, Press the key you want to repeat
+Gui, Add, Text,, Press the key you want to repeat`n`nThen:`nF1 = start / pause`nF2 = quit
 Gui, Show, NoActivate, SpamKey Script
 
-hook := InputHook()
+hook := InputHook("L0")
 hook.KeyOpt("{All}", "NS")
-hook.OnKeyDown := Func("spamKey")
+hook.OnKeyDown := Func("SetKey")
 hook.Start()
+return
 
-spamKey(inputHook, vk, sc) {
+SetKey(inputHook, vk, sc) {
     inputHook.Stop()
     Gui, Destroy
-    key := "{" . Format("vk{:x}sc{:x}", vk, sc) . "}"
-    pause
-    Loop {
-        SendInput % key
-        Sleep, 50
-    }
+    code := Format("vk{:x}sc{:x}", vk, sc)
+    spamKey := "{" code "}"
+    ToolTip, % "Ready to repeat: " GetKeyName(code) "`nF1 = start / pause`nF2 = quit"
+    SetTimer, HideTip, -3000
 }
 
+HideTip:
+ToolTip
+return
+
+SendKey:
+SendInput % spamKey
+return
+
 F1::
-pause
+if (spamKey = "")
+    return
+active := !active
+SetTimer, SendKey, % active ? 50 : "Off"
+return
+
+F2::ExitApp
