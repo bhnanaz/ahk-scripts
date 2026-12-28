@@ -13,4 +13,5 @@ else
 return
 
 F2::
+Send, {LButton up}
 ExitApp  ; Stop the script
