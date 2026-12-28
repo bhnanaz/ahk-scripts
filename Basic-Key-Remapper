@@ -1,12 +1,14 @@
+#Requires AutoHotkey v1.1.33+
 #SingleInstance Force
 
-global remaps := {}
-global keyCount := 0
+global remaps := {}      ; key -> the key it sends
+global held := {}        ; key -> what is being held down for it right now
+global keys := []        ; button number -> key
+global picking := false  ; true while waiting for a key press
 
-; Set initial window size
-Gui, +Resize
+OnExit("ReleaseAll")     ; Never leave a key stuck down if the script closes
+
 Gui, Add, Button, x10 y10 w120 h40 gAddKey, Add Key
-
 Gui, Show, w420 h300, Key Remapper by nana
 return
 
@@ -14,84 +16,84 @@ return
 ; ADD KEY
 ; -------------------------
 AddKey:
-    ToolTip, Press a key to add...
-
-    ih := InputHook("L1")
-    ih.KeyOpt("{All}", "E")
-    ih.Start()
-    ih.Wait()
-
-    ToolTip
-
-    key := ih.EndKey
-    if (key = "")
-        return
-
-    if (remaps.HasKey(key))
+    key := PickKey("Press a key to add...")
+    if (key = "" || remaps.HasKey(key))
         return
 
     remaps[key] := ""
-    keyCount++
+    keys.Push(key)
+    n := keys.Length()
 
     ; Grid layout
-    cols := 5
-    btnW := 70
+    cols := 3
+    btnW := 125
     btnH := 40
     spacing := 10
+    x := 10 + Mod(n - 1, cols) * (btnW + spacing)
+    y := 70 + ((n - 1) // cols) * (btnH + spacing)
 
-    col := Mod(keyCount-1, cols)
-    row := Floor((keyCount-1) / cols)
-
-    x := 10 + col * (btnW + spacing)
-    y := 70 + row * (btnH + spacing)
-
-    btnName := "KeyBtn_" key
-
-    Gui, Add, Button, % "x" x " y" y " w" btnW " h" btnH " gKeyButton v" btnName, %key%
-
-    ; --- EXPAND WINDOW IF NEEDED ---
-    newHeight := y + btnH + 20
-    Gui, Show, % "AutoSize"
+    ; Buttons are numbered, so keys like ; and , work too
+    Gui, Add, Button, x%x% y%y% w%btnW% h%btnH% gKeyButton vKeyBtn%n%, %key%
+    Gui, Show, AutoSize
 return
 
 ; -------------------------
-; CLICK BUTTON → REMAP
+; CLICK BUTTON -> REMAP
 ; -------------------------
 KeyButton:
     btnName := A_GuiControl
-    key := SubStr(btnName, 8)
+    key := keys[SubStr(btnName, 7)]
 
-    ToolTip, Press key to map "%key%" to...
-
-    ih := InputHook("L1")
-    ih.KeyOpt("{All}", "E")
-    ih.Start()
-    ih.Wait()
-
-    ToolTip
-
-    targetKey := ih.EndKey
-    if (targetKey = "")
+    target := PickKey("Press key to map """ key """ to...")
+    if (target = "")
         return
 
-    if (remaps[key] != "") {
-        Hotkey, % "*" . key, Off
-    }
-
-    remaps[key] := targetKey
-
-    Hotkey, % "*" . key, HandleRemap, On
-
-    GuiControl,, %btnName%, % key " → " targetKey
+    remaps[key] := target
+    Hotkey, % "*" key, RemapDown, On
+    Hotkey, % "*" key " up", RemapUp, On
+    GuiControl,, %btnName%, %key% -> %target%
 return
 
 ; -------------------------
 ; HANDLE REMAP
+; Down and up are sent separately, so the new key can be held
 ; -------------------------
-HandleRemap:
+RemapDown:
     key := SubStr(A_ThisHotkey, 2)
-    Send, % "{" remaps[key] "}"
+    held[key] := remaps[key]
+    Send, % "{Blind}{" held[key] " DownR}"
 return
+
+RemapUp:
+    key := SubStr(A_ThisHotkey, 2, -3)
+    if (held[key] != "")
+        Send, % "{Blind}{" held[key] " Up}"
+    held.Delete(key)
+return
+
+; Wait up to 5 seconds for a key press. Returns its name, or nothing
+PickKey(prompt) {
+    if (picking)
+        return ""
+    picking := true
+    Suspend, On    ; so keys that are already remapped can be picked
+    ToolTip, %prompt%
+
+    ih := InputHook("L0 T5")
+    ih.KeyOpt("{All}", "ES")
+    ih.Start()
+    ih.Wait()
+
+    ToolTip
+    Suspend, Off
+    picking := false
+    return (ih.EndReason = "EndKey") ? ih.EndKey : ""
+}
+
+ReleaseAll() {
+    for key, target in held
+        Send, % "{Blind}{" target " Up}"
+}
 
 GuiClose:
 ExitApp
