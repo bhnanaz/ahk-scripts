@@ -1,5 +1,11 @@
-global keystrokes := ""
+#Requires AutoHotkey v1.1.33+
+#SingleInstance Force
 
+global keystrokes := ""
+global targetHwnd := 0   ; Locked game window (0 = record everywhere)
+
+; Record only in the locked window, if there is one
+#If ShouldRecord()
 ~W::Record("U")
 ~S::Record("D")
 ~A::Record("L")
@@ -10,8 +16,11 @@ global keystrokes := ""
 ~Right::Record("R")
 ~Z::Record("!")
 ~Space::Record("_")
+#If
 
-F8::Release()
+F6::ToggleLock()                ; Lock / unlock the active window
+F7::CopyClean()                 ; Copy with the mistakes erased (keeps the recording)
+F8::Release()                   ; Copy as recorded, then clear
 F9::Clear()
 F10::ExitApp
 
@@ -20,10 +29,55 @@ Record(X) {
 }
 
 Release() {
-	ClipBoard := keystrokes
+	Clipboard := keystrokes
+	Tip("Copied as recorded")
 	Clear()
 }
 
 Clear() {
 	keystrokes := ""
 }
+
+CopyClean() {
+	Clipboard := EraseMistakes(keystrokes)
+	Tip("Copied without mistakes")
+}
+
+; Each ! erases itself and the input before it: RULDRRL! -> RULDRR
+EraseMistakes(text) {
+	out := ""
+	Loop, Parse, text
+	{
+		if (A_LoopField = "!")
+			out := SubStr(out, 1, StrLen(out) - 1)
+		else
+			out .= A_LoopField
+	}
+	return out
+}
+
+ShouldRecord() {
+	if (targetHwnd && !WinExist("ahk_id " targetHwnd))
+		targetHwnd := 0   ; the game was closed
+	return !targetHwnd || WinActive("ahk_id " targetHwnd)
+}
+
+ToggleLock() {
+	if (targetHwnd) {
+		targetHwnd := 0
+		Tip("Unlocked: recording everywhere")
+		return
+	}
+	targetHwnd := WinExist("A")
+	WinGetTitle, title, ahk_id %targetHwnd%
+	Tip("Locked: " title)
+}
+
+Tip(text) {
+	ToolTip, %text%
+	SetTimer, HideTip, -1500
+}
+
+HideTip:
+ToolTip
+return
